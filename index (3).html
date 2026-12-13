@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Turni postazioni</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root{--bg:#dceefc;--card:#f4faff;--ink:#173049;--acc:#9fd0f5;--line:#afd2ee}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101c2a;--card:#19293b;--ink:#e6f1fb;--line:#31485f}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:620px;padding:16px;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+h1{font-size:1.5rem;display:flex;align-items:center;gap:10px}h2{font-size:1.15rem;margin:0 0 8px}
+section{background:var(--card);border-radius:12px;padding:14px;margin:12px 0}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 12px;max-width:100%}
+button[aria-pressed=true]{background:var(--acc);color:#0d2840}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+.c0{--p:#ffd6e3}.c1{--p:#ffedb0}.c2{--p:#cdeec9}.c3{--p:#e2d6fb}.c4{--p:#ffdcc2}
+button[class^=c]{background:var(--p);color:#173049}
+button[class^=c][aria-pressed=true]{background:var(--acc);box-shadow:0 0 0 4px var(--p)}
+</style>
+</head>
+<body>
+<h1><svg width="40" height="52" viewBox="0 0 40 52" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="2" width="26" height="19" rx="2" fill="#9fd0f5"/><path d="M7 21v24M33 21v24M7 45h26"/><path d="M10 24h8v8h-8zM22 24h8v8h-8zM10 35h8v8h-8zM22 35h8v8h-8z" fill="#cfe8fb"/><circle cx="10" cy="48" r="3"/><circle cx="30" cy="48" r="3"/></svg>Turni postazioni</h1>
+<p id="msg" role="status"></p>
+<main id="v"></main>
+<script>
+// DA COMPILARE: Supabase > Project Settings > API
+const URL_DB="https://egfqtjwtgqzgfjnargsi.supabase.co", CHIAVE="sb_publishable_V_yCoUPJ88pRBTqcxrmqbg_UmiYfB38";
+
+const db=supabase.createClient(URL_DB,CHIAVE), v=document.getElementById("v");
+let P=[],T=[],A=[],me,tab=0,couple=true,open=false;
+const say=t=>document.getElementById("msg").textContent=t;
+function el(tag,text,parent,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;parent.append(e);return e}
+function btn(text,parent,fn,on){const b=el("button",text,parent);if(on!==undefined)b.setAttribute("aria-pressed",on);b.onclick=fn;return b}
+function field(type,label,parent,value=""){const i=el("input","",parent);i.type=type;i.value=value;i.placeholder=i.ariaLabel=label;return i}
+async function save(q){const {error}=await q;say(error?"Non salvato: "+error.message:"");await load()}
+const day=d=>new Date(d+"T12:00").toLocaleDateString("it-IT",{weekday:"long",day:"numeric",month:"long"});
+const today=()=>new Date().toLocaleDateString("sv");
+const person=id=>P.find(p=>p.id===id);
+const row=(t,p)=>A.find(a=>a.turno===t&&a.persona===p);
+const names=t=>A.filter(a=>a.turno===t&&a.assegnato&&person(a.persona)).map(a=>person(a.persona).nome).sort();
+function count(id){const from=new Date(Date.now()-90*864e5).toLocaleDateString("sv");return A.filter(a=>a.persona===id&&a.assegnato&&T.some(t=>t.id===a.turno&&t.data>=from)).length}
+
+function login(){
+  v.replaceChildren();const s=el("section","",v),f=el("form","",s,"row");
+  const m=field("email","Email",f),w=field("password","Password",f);m.autocomplete="username";w.autocomplete="current-password";
+  el("button","Entra",f);
+  f.onsubmit=async e=>{e.preventDefault();const {error}=await db.auth.signInWithPassword({email:m.value.trim().toLowerCase(),password:w.value});if(error)return say("Email o password non corrette.");say("");load()};
+}
+async function load(){
+  const {data:{session}}=await db.auth.getSession();
+  if(!session)return login();
+  const r=await Promise.all([db.from("persone").select().order("nome"),db.from("turni").select().order("data").order("inizio"),db.from("adesioni").select().limit(1000).order("turno",{ascending:false})]);
+  const bad=r.find(x=>x.error);if(bad)return say("Errore di collegamento: "+bad.error.message);
+  [P,T,A]=r.map(x=>x.data);
+  me=P.find(p=>p.email===session.user.email.toLowerCase()&&p.attivo);
+  if(!me){v.replaceChildren();btn("Esci",v,logout);return say("Il tuo account non è nell’elenco. Contatta il supervisore.")}
+  render();
+}
+async function logout(){await db.auth.signOut();say("");login()}
+function render(){
+  v.replaceChildren();
+  const bar=el("div","",v,"row");
+  if(me.supervisore)["Volontario","Supervisore"].forEach((l,i)=>btn(l,bar,()=>{tab=i;render()},tab===i));
+  btn("Cambia password",bar,()=>{
+    if(v.querySelector("#pw"))return;
+    const s=el("section","",bar,"row");s.id="pw";const n=field("password","Nuova password (min. 8)",s);
+    btn("Salva",s,async()=>{if(n.value.length<8)return say("Servono almeno 8 caratteri.");const {error}=await db.auth.updateUser({password:n.value});say(error?"Non salvata: "+error.message:"Password cambiata.");if(!error)s.remove()});
+  });
+  btn("Esci",bar,logout);
+  tab&&me.supervisore?boss():volunteer();
+}
+function volunteer(){
+  const sp=person(me.coniuge);
+  if(sp)btn("Prenota anche "+sp.nome,v,()=>{couple=!couple;render()},couple);
+  const list=T.filter(t=>t.data>=today());
+  if(!list.length)el("p","Non ci sono ancora turni in programma.",v);
+  list.forEach(t=>{
+    const s=el("section","",v),a=row(t.id,me.id);
+    el("h2",day(t.data),s);el("p",t.luogo+", "+t.inizio.slice(0,5)+" – "+t.fine.slice(0,5),s);
+    if(t.pubblicato){el("p",a?.assegnato?"✓ Sei di turno":"Non sei di turno. Puoi ancora dare la tua disponibilità.",s);
+      if(a?.assegnato){const x=btn("Rinuncia al turno",s,()=>x.textContent==="Rinuncia al turno"?x.textContent="Confermi la rinuncia?":save(db.from("adesioni").upsert({turno:t.id,persona:me.id,disponibile:false,assegnato:false})))
+        return}}
+    const r=el("div","",s,"row");
+    [true,false].forEach(yes=>{const on=a?.disponibile===yes;
+      btn((on?"✓ ":"")+(yes?"Disponibile":"Non disponibile"),r,()=>{
+        const ids=[me.id,...(sp&&couple?[sp.id]:[])].filter(id=>row(t.id,id)?.disponibile!==yes&&(id===me.id||!row(t.id,id)?.assegnato));
+        if(!ids.length)return;
+        save(db.from("adesioni").upsert(ids.map(persona=>({turno:t.id,persona,disponibile:yes,assegnato:false}))));
+      },on)});
+  });
+}
+const candidates=t=>A.filter(a=>a.turno===t&&(a.disponibile||a.assegnato)&&person(a.persona)?.attivo).map(a=>person(a.persona));
+function propose(t){
+  const c=candidates(t.id),k=Math.min(3,c.length);
+  const combos=(a,n)=>n?a.flatMap((x,i)=>combos(a.slice(i+1),n-1).map(r=>[x,...r])):[[]];
+  const score=g=>g.reduce((s,p)=>s+count(p.id)*10+(c.some(q=>q.id===p.coniuge)&&!g.some(q=>q.id===p.coniuge)?15:0),g.some(p=>p.uomo)?0:25);
+  return combos(c,k).sort((x,y)=>score(x)-score(y))[0].map(p=>p.id);
+}
+const assign=(turno,persona,assegnato)=>db.from("adesioni").update({assegnato}).match({turno,persona});
+function boss(){
+  const n=el("section","",v);el("h2","Nuovo turno",n);const f=el("div","",n,"row");
+  const d=field("date","Data",f),a=field("time","Inizio",f),b=field("time","Fine",f),l=field("text","Luogo",f);
+  btn("Aggiungi",f,()=>d.value&&a.value&&b.value&&l.value.trim()?save(db.from("turni").insert({data:d.value,inizio:a.value,fine:b.value,luogo:l.value.trim()})):say("Compila data, orari e luogo."));
+  people();
+  btn("Scarica o condividi PDF",v,pdf);
+  const couples=P.filter(p=>p.coniuge&&p.id<p.coniuge).map(p=>p.id);
+  T.filter(t=>t.data>=today()).forEach(t=>{
+    const s=el("section","",v);el("h2",day(t.data),s);
+    const e=el("div","",s,"row");
+    [["date","data"],["time","inizio"],["time","fine"],["text","luogo"]].forEach(([type,key])=>{const i=field(type,key,e,t[key]);i.onchange=()=>i.value&&save(db.from("turni").update({[key]:i.value}).eq("id",t.id))});
+    const c=candidates(t.id).sort((x,y)=>count(x.id)-count(y.id)||x.nome.localeCompare(y.nome));
+    el("p",c.length?"Candidati (turni negli ultimi 90 giorni e programmati)":"Nessun candidato",s);
+    const r=el("div","",s,"row");
+    c.forEach(p=>{const on=row(t.id,p.id).assegnato;
+      const x=btn(p.nome+" ("+count(p.id)+")",r,()=>save(assign(t.id,p.id,!on)),on);
+      if(c.some(q=>q.id===p.coniuge))x.className="c"+couples.indexOf(p.id<p.coniuge?p.id:p.coniuge)%5;
+    });
+    const no=A.filter(a=>a.turno===t.id&&!a.disponibile&&!a.assegnato&&person(a.persona)).map(a=>person(a.persona).nome);
+    if(no.length)el("p","Non disponibili o rinunciatari: "+no.join(", "),s);
+    const g=c.filter(p=>row(t.id,p.id).assegnato);
+    if(g.length!==3||!g.some(p=>p.uomo))el("p","Avviso: "+g.length+" assegnati su 3"+(g.some(p=>p.uomo)?"":", nessun uomo"),s);
+    const act=el("div","",s,"row");
+    if(c.length)btn("Proponi",act,async()=>{const ok=propose(t);for(const p of c){const {error}=await assign(t.id,p.id,ok.includes(p.id));if(error)return say("Non salvato: "+error.message)}load()});
+    btn(t.pubblicato?"Riapri candidature":"Pubblica",act,()=>save(db.from("turni").update({pubblicato:!t.pubblicato}).eq("id",t.id)));
+    const del=btn("Elimina",act,()=>del.textContent==="Elimina"?del.textContent="Confermi?":save(db.from("turni").delete().eq("id",t.id)));
+  });
+}
+function people(){
+  const s=el("section","",v),d=el("details","",s);d.open=open;d.ontoggle=()=>open=d.open;
+  const act=P.filter(p=>p.attivo);el("summary","Persone ("+act.length+")",d);
+  const f=el("div","",d,"row"),n=field("text","Cognome e nome",f),m=field("email","Email",f),sex=el("select","",f),sp=el("select","",f);
+  sex.add(new Option("Donna",""));sex.add(new Option("Uomo","1"));sp.add(new Option("Nessun coniuge",""));
+  act.filter(p=>!p.coniuge).forEach(p=>sp.add(new Option("Coniuge: "+p.nome,p.id)));
+  btn("Aggiungi",f,async()=>{
+    const email=m.value.trim().toLowerCase();if(!n.value.trim()||!email)return say("Servono nome ed email.");
+    const {data,error}=await db.from("persone").upsert({nome:n.value.trim(),email,uomo:!!sex.value,coniuge:sp.value||null,attivo:true},{onConflict:"email"}).select().single();
+    if(error)return say("Non salvato: "+error.message);
+    if(sp.value)await db.from("persone").update({coniuge:data.id}).eq("id",sp.value);
+    await load();say("Aggiunto. Crea ora il suo accesso in Supabase.");
+  });
+  act.forEach(p=>{const r=el("p",p.nome+" ",d);if(p.id===me.id)return;
+    const x=btn("Rimuovi",r,async()=>{if(x.textContent==="Rimuovi")return x.textContent="Confermi?";
+      await db.from("persone").update({coniuge:null}).eq("coniuge",p.id);
+      await db.from("adesioni").delete().eq("persona",p.id).in("turno",T.filter(t=>t.data>=today()).map(t=>t.id));
+      save(db.from("persone").update({attivo:false,coniuge:null}).eq("id",p.id));
+    });
+  });
+}
+async function pdf(){
+  const list=T.filter(t=>t.pubblicato&&t.data>=today());
+  if(!list.length)return say("Prima pubblica almeno un turno.");
+  const doc=new jspdf.jsPDF();let y=20;
+  const line=(text,size)=>{doc.setFontSize(size);doc.splitTextToSize(text,180).forEach(x=>{if(y>280){doc.addPage();y=20}doc.text(x,15,y);y+=size*.55})};
+  line("Programma turni",18);line("Aggiornato il "+new Date().toLocaleDateString("it-IT"),10);y+=5;
+  list.forEach(t=>{if(y>255){doc.addPage();y=20}line(day(t.data)+", "+t.inizio.slice(0,5)+" - "+t.fine.slice(0,5),13);line(t.luogo+": "+(names(t.id).join(", ")||"da assegnare"),11);y+=5});
+  const file=new File([doc.output("blob")],"programma-turni.pdf",{type:"application/pdf"});
+  try{if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]});else doc.save(file.name)}
+  catch(e){if(e.name!=="AbortError")doc.save(file.name)}
+}
+load();
+</script>
+</body>
+</html>
